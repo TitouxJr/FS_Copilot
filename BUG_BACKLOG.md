@@ -1,44 +1,44 @@
-# Backlog des bugs P2 et P3
+# P2 and P3 bug backlog
 
-Les bugs P0 et P1 sont suivis dans les [issues](https://github.com/TitouxJr/FS_Copilot/issues). Ce fichier garde les autres.
+P0 and P1 bugs are tracked in the [issues](https://github.com/TitouxJr/FS_Copilot/issues). This file keeps the others.
 
-Analyse faite sur la version 1.2.1 (`7b85a16`). Signification de la colonne « État » :
+Based on version 1.2.1 (`7b85a16`). Meaning of the "Status" column:
 
-- **Mesuré** : comportement reproduit hors simulateur.
-- **Lu** : confirmé en relisant le code.
-- **À vérifier** : soupçon, pas encore confirmé.
+- **Measured**: reproduced outside the simulator.
+- **Read**: confirmed by reading the code.
+- **To check**: suspected, not confirmed yet.
 
-## P2 : gêne limitée ou risque
+## P2: limited impact or risk
 
-| ID | Problème | Où | État |
+| ID | Problem | Where | Status |
 |---|---|---|---|
-| BUG-36 | Chaque variable synchronisée occupe au moins un thread (300 abonnements : 300 threads). À mesurer en vol avec un gros profil. | `Coordinator.cs`, `SimClient.cs`, `P2PNetwork.cs`, `RelayNetwork.cs` | Mesuré |
-| BUG-37 | Les erreurs renvoyées par SimConnect ne sont jamais lues (`OnRecvException`). Une écriture refusée par le simulateur n'apparaît donc pas dans les logs. | `SimConnectProducer.cs`, `SimConnectConsumer.cs` | Lu |
-| BUG-28 | Mode `--dev` : les logs détaillés ne sont jamais écrits (niveau minimum `Debug`), et la latence simulée n'a pas d'effet, car l'envoi a lieu avant le délai. | `Program.cs`, `DevelopViewModel.cs` | Lu |
-| BUG-30 | Deux règles qui lisent la même variable avec des unités différentes reçoivent toutes les deux la première unité. | `SimClient.cs` | Lu |
-| BUG-19 | `Skip` et la liste `ignore` sont modifiés par plusieurs threads sans verrou : un écho peut passer, ou un appui se perdre. | `Skip.cs`, `Coordinator.cs` | Lu |
-| BUG-21 | Installation : une copie qui échoue est seulement écrite dans les logs. Hors connexion, le téléchargement des profils recommence sans fin. | `Installer.cs`, `Updater.cs` | Lu |
-| BUG-24 | Un moteur JavaScript est créé à chaque évaluation. Un événement `K:` d'une seule lettre provoque une erreur. | `Definitions.cs` | Lu |
-| BUG-25 | Module WASM : longitude mal interpolée au passage du 180e méridien, et variable `NaN` renvoyée à chaque image. | `interpolators.h`, `var_watcher.h` | Lu |
-| BUG-29 | Écrans HTML : touches ignorées dans les champs de saisie, éléments SVG non suivis. | `events.js` | Lu |
-| BUG-39 | Une valeur très petite part en notation scientifique (`1E-05`) dans les commandes RPN. Reste à savoir si le simulateur la comprend. | `Definitions.cs` | À vérifier |
-| BUG-04 | 12 octets lus au-delà des données SimConnect reçues, sans effet visible connu. **Ne pas modifier ces structures** : elles entrent dans la signature réseau. | `Physics.cs`, `Surfaces.cs` | Lu |
-| BUG-14 | Module WASM : longueur et fin des chaînes reçues non contrôlées. L'application envoie toujours des chaînes terminées. | `wasm_module.cpp` | Lu |
-| BUG-15 | 24 avertissements de trimming. Les versions officielles sont publiées avec ce réglage : c'est un risque, pas une panne constatée. | `Codecs.cs`, `SimConnectExtensions.cs`, `ViewLocator.cs` | Lu |
+| BUG-36 | Each synchronized variable uses at least one thread (300 subscriptions: 300 threads). To be measured in flight with a large profile. | `Coordinator.cs`, `SimClient.cs`, `P2PNetwork.cs`, `RelayNetwork.cs` | Measured |
+| BUG-37 | Errors returned by SimConnect are never read (`OnRecvException`), so a write refused by the simulator does not appear in the log. | `SimConnectProducer.cs`, `SimConnectConsumer.cs` | Read |
+| BUG-28 | `--dev` mode: detailed logs are never written (minimum level is `Debug`), and the simulated latency has no effect because data is sent before the delay. | `Program.cs`, `DevelopViewModel.cs` | Read |
+| BUG-30 | Two rules reading the same variable with different units both get the first unit. | `SimClient.cs` | Read |
+| BUG-19 | `Skip` and the `ignore` list are changed by several threads without a lock: an echo can get through, or a button press can be lost. | `Skip.cs`, `Coordinator.cs` | Read |
+| BUG-21 | Setup: a failed copy is only written to the log. Offline, the profile download retries forever. | `Installer.cs`, `Updater.cs` | Read |
+| BUG-24 | A JavaScript engine is created for each evaluation. A `K:` event with a single-letter name causes an error. | `Definitions.cs` | Read |
+| BUG-25 | WASM module: longitude is interpolated the wrong way across the 180th meridian, and a `NaN` variable is sent on every frame. | `interpolators.h`, `var_watcher.h` | Read |
+| BUG-29 | HTML screens: key presses are ignored in input fields, and SVG elements are not tracked. | `events.js` | Read |
+| BUG-39 | A very small value is written in scientific notation (`1E-05`) in RPN commands. It is not known whether the simulator accepts it. | `Definitions.cs` | To check |
+| BUG-04 | 12 bytes are read past the end of the received SimConnect data, with no known visible effect. **Do not change these structures**: they are part of the network signature. | `Physics.cs`, `Surfaces.cs` | Read |
+| BUG-14 | WASM module: the length and the end of received strings are not checked. The app always sends terminated strings. | `wasm_module.cpp` | Read |
+| BUG-15 | 24 trimming warnings. Official versions are published with this setting: it is a risk, not an observed failure. | `Codecs.cs`, `SimConnectExtensions.cs`, `ViewLocator.cs` | Read |
 
-## P3 : cas rares et entretien
+## P3: rare cases and maintenance
 
-| ID | Problème | Où | État |
+| ID | Problem | Where | Status |
 |---|---|---|---|
-| BUG-16 | Mode `--dev` : arrêter l'enregistrement n'arrête pas le flux SimConnect. | `SimClient.cs` | Lu |
-| BUG-17 | Fermeture : tâches de fond non attendues et services non libérés. | `SimConnectConsumer.cs`, `SimConnectProducer.cs`, `App.axaml.cs` | Lu |
-| BUG-20 | Relais : les messages de contrôle ne sont pas rendus à la réserve de LiteNetLib. | `RelayNetwork.cs` | Lu |
-| BUG-22 | Un refus de version en direct s'affiche comme un simple échec si le relais échoue ensuite. | `HybridNetwork.cs` | Lu |
-| BUG-26 | Serveur : certaines attentes ne s'annulent pas à l'arrêt. | `StatsWebSocketEndpoint.cs` | Lu |
-| BUG-27 | Le lecteur est libéré pendant la lecture du son de connexion. | `UiSounds.cs` | À vérifier |
-| BUG-31 | `BoolOrNull` renvoie `null` au lieu de `false`. Fonction inutilisée aujourd'hui. | `JsonExtensions.cs` | Lu |
-| BUG-32 | `QualityToBrush` renvoie une couleur au lieu d'un booléen quand la valeur manque. | `ValueConverters.cs` | Lu |
-| BUG-33 | Après un changement rapide d'avion, une réponse tardive peut afficher l'alerte de mise à jour du profil précédent. | `MainViewModel.cs` | Lu |
-| BUG-34 | Le décodeur accepte un type date que l'encodeur n'envoie jamais. | `Coordinator.cs` | Lu |
-| BUG-35 | Module WASM : l'avion n'est pas dégelé au déchargement du module, et le dernier octet de `FSC_READY` n'est pas initialisé. | `wasm_module.cpp` | Lu |
-| BUG-38 | YamlDotNet 16.3.0 est signalé vulnérable (GHSA-r5w3-c3gf-w53h), mais l'application n'utilise pas la fonction concernée. | `FsCopilot.csproj` | Lu |
+| BUG-16 | `--dev` mode: stopping a recording does not stop the SimConnect stream. | `SimClient.cs` | Read |
+| BUG-17 | Shutdown: background tasks are not awaited and services are not released. | `SimConnectConsumer.cs`, `SimConnectProducer.cs`, `App.axaml.cs` | Read |
+| BUG-20 | Relay: control messages are not returned to the LiteNetLib pool. | `RelayNetwork.cs` | Read |
+| BUG-22 | A version mismatch on the direct link is shown as a simple failure if the relay fails next. | `HybridNetwork.cs` | Read |
+| BUG-26 | Server: some waits are not cancelled on shutdown. | `StatsWebSocketEndpoint.cs` | Read |
+| BUG-27 | The player is released while the connection sound is playing. | `UiSounds.cs` | To check |
+| BUG-31 | `BoolOrNull` returns `null` instead of `false`. Not used today. | `JsonExtensions.cs` | Read |
+| BUG-32 | `QualityToBrush` returns a color instead of a boolean when the value is missing. | `ValueConverters.cs` | Read |
+| BUG-33 | After a quick aircraft change, a late response can show the profile update alert of the previous aircraft. | `MainViewModel.cs` | Read |
+| BUG-34 | The decoder accepts a date type that the encoder never sends. | `Coordinator.cs` | Read |
+| BUG-35 | WASM module: the aircraft is not unfrozen when the module unloads, and the last byte of `FSC_READY` is not initialized. | `wasm_module.cpp` | Read |
+| BUG-38 | YamlDotNet 16.3.0 has a known vulnerability (GHSA-r5w3-c3gf-w53h), but the app does not use the affected function. | `FsCopilot.csproj` | Read |
