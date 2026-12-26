@@ -223,7 +223,7 @@ public class SimClient : IDisposable
     public void Set(string name, string? sUnits, object[] values)
     {
         if (values.Length == 0) return;
-        if (name.StartsWith("L:")) SetLVar(name, sUnits, Convert.ToSingle(values[^1]));
+        if (name.StartsWith("L:")) SetLVar(name, sUnits, Convert.ToDouble(values[^1], CultureInfo.InvariantCulture));
         else if (name.StartsWith("A:")) SetSimVar(name[2..], sUnits, values[^1]);
         else if (name.StartsWith("K:")) TransmitKEvent(name[2..], values);
         // B / H / Z / Others
@@ -238,7 +238,7 @@ public class SimClient : IDisposable
             var nextId = (DEF)Interlocked.Increment(ref _defId);
             _producer.Configure(sim =>
             {
-                const SIMCONNECT_DATATYPE datumType = SIMCONNECT_DATATYPE.FLOAT32;
+                const SIMCONNECT_DATATYPE datumType = SIMCONNECT_DATATYPE.FLOAT64;
                 var clrType = SimConnectExtensions.ToClrType(datumType);
 
                 sUnits = !string.IsNullOrWhiteSpace(sUnits) ? sUnits : "number";
@@ -258,13 +258,19 @@ public class SimClient : IDisposable
 
     private void SetSimVar(string datumName, string? sUnits, object value)
     {
+        sUnits = !string.IsNullOrWhiteSpace(sUnits) ? sUnits : "number";
+        var datumType = SimConnectExtensions.InferDataType(sUnits);
+        if (!SimConnectExtensions.TryConvert(value, datumType, out var payload))
+        {
+            Log.Warning("[SimConnect] {Name} ignored: {Value} does not fit {Type}", datumName, value, datumType);
+            return;
+        }
+
         var defId = _defs.GetOrAdd($"PRODUCER_{datumName}_{sUnits}", _ =>
         {
             var nextId = (DEF)Interlocked.Increment(ref _defId);
             _producer.Configure(sim =>
             {
-                sUnits = !string.IsNullOrWhiteSpace(sUnits) ? sUnits : "number";
-                var datumType = SimConnectExtensions.InferDataType(sUnits);
                 var clrType = SimConnectExtensions.ToClrType(datumType);
 
                 sim.AddToDataDefinition(nextId, datumName, sUnits, datumType, 0.0f, SimConnect.SIMCONNECT_UNUSED);
@@ -278,7 +284,7 @@ public class SimClient : IDisposable
         });
 
         _producer.Post(sim => sim.SetDataOnSimObject(defId,
-            SimConnect.SIMCONNECT_OBJECT_ID_USER, SIMCONNECT_DATA_SET_FLAG.DEFAULT, value));
+            SimConnect.SIMCONNECT_OBJECT_ID_USER, SIMCONNECT_DATA_SET_FLAG.DEFAULT, payload));
     }
 
     private void TransmitKEvent(string eventName, object[] values)
@@ -315,8 +321,9 @@ public class SimClient : IDisposable
                 int i => unchecked((uint)i),
                 long l => unchecked((uint)l),
                 ulong ul => unchecked((uint)ul),
-                float d => unchecked((uint)(int)Math.Round(d, MidpointRounding.AwayFromZero)),
-                double d => unchecked((uint)(int)Math.Round(d, MidpointRounding.AwayFromZero)),
+                // Through long: since .NET 9 a cast to int saturates, which would corrupt flags such as 0x80000000.
+                float d => unchecked((uint)(long)Math.Round(d, MidpointRounding.AwayFromZero)),
+                double d => unchecked((uint)(long)Math.Round(d, MidpointRounding.AwayFromZero)),
                 Enum e => Convert.ToUInt32(e),
                 _ => 0
             };
