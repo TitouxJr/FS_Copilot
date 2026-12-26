@@ -1,5 +1,6 @@
 namespace FsCopilot.Connection;
 
+using System.Globalization;
 using System.Reflection;
 using Microsoft.FlightSimulator.SimConnect;
 
@@ -103,6 +104,33 @@ public static class SimConnectExtensions
         }
 
         return SIMCONNECT_DATATYPE.FLOAT64;
+    }
+
+    /// <summary>
+    /// Converts a value to the CLR type registered for a definition. SimConnect takes the payload size from the boxed
+    /// value, so a double sent to an INT32 definition would be twice the expected size.
+    /// </summary>
+    public static bool TryConvert(object value, SIMCONNECT_DATATYPE type, out object converted)
+    {
+        converted = value;
+        if (type is not (SIMCONNECT_DATATYPE.INT32 or SIMCONNECT_DATATYPE.FLOAT64)) return false; // text is not supported
+
+        double number;
+        try { number = Convert.ToDouble(value, CultureInfo.InvariantCulture); }
+        catch (Exception e) when (e is FormatException or InvalidCastException or OverflowException) { return false; }
+
+        if (type == SIMCONNECT_DATATYPE.FLOAT64)
+        {
+            converted = number;
+            return true;
+        }
+
+        var rounded = Math.Round(number, MidpointRounding.AwayFromZero);
+        if (rounded is not (>= int.MinValue and <= uint.MaxValue)) return false; // also rejects NaN
+
+        // Through long: since .NET 9 a cast to int saturates, which would corrupt masks above int.MaxValue.
+        converted = unchecked((int)(long)rounded);
+        return true;
     }
     
     private static SIMCONNECT_DATATYPE InferDataType(Type type)
