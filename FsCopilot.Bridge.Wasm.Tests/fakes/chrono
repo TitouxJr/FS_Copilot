@@ -1,0 +1,28 @@
+// Test fake: the real <chrono>, plus a steady_clock whose time is set by the tests.
+// The module's std::chrono::steady_clock::now() is redirected with a macro, so production code does not change.
+#pragma once
+#include_next <chrono>
+
+namespace std
+{
+namespace chrono
+{
+struct fsc_test_clock
+{
+    using duration                  = nanoseconds;
+    using rep                       = duration::rep;
+    using period                    = duration::period;
+    using time_point                = chrono::time_point<fsc_test_clock>;
+    static constexpr bool is_steady = true;
+
+    static time_point& current()
+    {
+        static time_point t{};
+        return t;
+    }
+    static time_point now() noexcept { return current(); }
+};
+} // namespace chrono
+} // namespace std
+
+#define steady_clock fsc_test_clock

@@ -43,7 +43,8 @@ HANDLE                                h_sim = 0;
 std::chrono::steady_clock::time_point g_start;
 double                                g_last_seen           = 0;
 volatile bool                         has_standalone_update = false;
-bool                                  frz_by_me             = false;
+bool                                  frz_by_me             = false; // remote data is applied
+bool                                  frz_unreleased        = false; // we froze the aircraft and no master message has released it since
 freeze_state                          frz;
 var_watcher                           watcher(1e-6);
 
@@ -96,8 +97,19 @@ void apply_control(const fsc::protocol::surfaces& c)
     execute_calculator_code(cmd, nullptr, nullptr, nullptr);
 }
 
+void stop_remote()
+{
+    frz_by_me = false;
+    phys_buf.clear();
+    ctrl_buf.clear();
+}
+
 void apply_control(const fsc::protocol::control control)
 {
+    // The user has control, even while the sim is disabled.
+    if (control.state == 1)
+        stop_remote();
+
     if (frz.sim_disabled)
         return;
 
@@ -110,22 +122,24 @@ void apply_control(const fsc::protocol::control control)
 
     const bool sim_frozen = frz.alt_freeze || frz.att_freeze || frz.lat_lon_freeze;
 
-    if (control.state == 2 && !sim_frozen)
+    // A freeze we have not released is still ours to resume. Any other freeze is left alone.
+    if (control.state == 2 && (!sim_frozen || (frz_unreleased && !frz_by_me)))
     {
         execute_calculator_code("1 (>K:FREEZE_LATITUDE_LONGITUDE_SET) "
                                 "1 (>K:FREEZE_ALTITUDE_SET) "
                                 "1 (>K:FREEZE_ATTITUDE_SET)",
                                 nullptr, nullptr, nullptr);
-        frz_by_me = true;
+        frz_by_me      = true;
+        frz_unreleased = true;
         (void)fprintf(stdout, "Freeze engaged");
     }
-    else if (control.state == 1 && sim_frozen)
+    else if (control.state == 1 && (sim_frozen || frz_unreleased))
     {
         execute_calculator_code("0 (>K:FREEZE_LATITUDE_LONGITUDE_SET) "
                                 "0 (>K:FREEZE_ALTITUDE_SET) "
                                 "0 (>K:FREEZE_ATTITUDE_SET)",
                                 nullptr, nullptr, nullptr);
-        frz_by_me = false;
+        frz_unreleased = false;
         (void)fprintf(stdout, "Freeze released");
     }
 }
@@ -170,6 +184,27 @@ void var_update(const char* name, const double value, void* /*user*/)
     (void)SimConnect_SetClientData(h_sim, def_variable, def_variable, SIMCONNECT_CLIENT_DATA_SET_FLAG_DEFAULT, 0, sizeof(fsc::protocol::var_set), &msg);
 }
 
+void tick(const double now)
+{
+    if (now - g_last_seen > 1)
+    {
+        // frz can be stale and not show our last freeze yet.
+        if (frz.fsc_control != 0 || frz_by_me)
+        {
+            execute_calculator_code("0 (>L:FSC_CONTROL) "
+                                    "0 (>K:FREEZE_LATITUDE_LONGITUDE_SET) "
+                                    "0 (>K:FREEZE_ALTITUDE_SET) "
+                                    "0 (>K:FREEZE_ATTITUDE_SET)",
+                                    nullptr, nullptr, nullptr);
+            watcher.clear();
+        }
+        stop_remote(); // on every tick, to drop late packets too
+    }
+
+    interpolate(now);
+    watcher.poll(&var_update, nullptr);
+}
+
 void CALLBACK dispatch(SIMCONNECT_RECV* p_data, DWORD /*cb_data*/, void* /*p_context*/)
 {
     if (!p_data)
@@ -196,19 +231,7 @@ void CALLBACK dispatch(SIMCONNECT_RECV* p_data, DWORD /*cb_data*/, void* /*p_con
         // BUT we still keep SimConnect alive and continue handling messages above.
         // MSFS2020 fallback tick: we use our clock packets as "per-frame" pulse
         if (!has_standalone_update && cd->dwRequestID == def_clock)
-        {
-            interpolate(now);
-            watcher.poll(&var_update, nullptr);
-            if (frz.fsc_control != 0 && now - g_last_seen > 1)
-            {
-                execute_calculator_code("0 (>L:FSC_CONTROL) "
-                                        "0 (>K:FREEZE_LATITUDE_LONGITUDE_SET) "
-                                        "0 (>K:FREEZE_ALTITUDE_SET) "
-                                        "0 (>K:FREEZE_ATTITUDE_SET)",
-                                        nullptr, nullptr, nullptr);
-                watcher.clear();
-            }
-        }
+            tick(now);
 
         if (cd->dwRequestID == def_control)
         {
@@ -365,15 +388,5 @@ extern "C" MSFS_CALLBACK void Update_StandAlone(float d_time)
     const auto now = std::chrono::duration<double>(tp - g_start).count();
     // now += static_cast<double>(d_time);
     has_standalone_update = true;
-    interpolate(now);
-    watcher.poll(&var_update, nullptr);
-    if (frz.fsc_control != 0 && now - g_last_seen > 1)
-    {
-        execute_calculator_code("0 (>L:FSC_CONTROL) "
-                                "0 (>K:FREEZE_LATITUDE_LONGITUDE_SET) "
-                                "0 (>K:FREEZE_ALTITUDE_SET) "
-                                "0 (>K:FREEZE_ATTITUDE_SET)",
-                                nullptr, nullptr, nullptr);
-        watcher.clear();
-    }
+    tick(now);
 }
