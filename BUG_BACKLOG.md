@@ -21,6 +21,8 @@ Based on version 1.2.1 (`7b85a16`). Meaning of the "Status" column:
 | BUG-24 | A JavaScript engine is created for each evaluation. A `K:` event with a single-letter name causes an error. | `Definitions.cs` | Read |
 | BUG-25 | WASM module: longitude is interpolated the wrong way across the 180th meridian, and a `NaN` variable is sent on every frame. | `interpolators.h`, `var_watcher.h` | Read |
 | BUG-29 | HTML screens: key presses are ignored in input fields, and SVG elements are not tracked. | `events.js` | Read |
+| BUG-40 | `L:` variables are read as 32-bit floats and formatted with about 8 digits, so large whole numbers lose precision. An `L:` rule carrying the right-click flag sends `0x7FFFFFD0` instead of `0x80000000`. | `SimClient.cs`, `Definitions.cs` | Measured |
+| BUG-41 | In `master:` rules and `>K:#` events, an expression that sends several events is merged into a single one. | `Definitions.cs` | Read |
 | BUG-39 | A very small value is written in scientific notation (`1E-05`) in RPN commands. It is not known whether the simulator accepts it. | `Definitions.cs` | To check |
 | BUG-04 | 12 bytes are read past the end of the received SimConnect data, with no known visible effect. **Do not change these structures**: they are part of the network signature. | `Physics.cs`, `Surfaces.cs` | Read |
 | BUG-14 | WASM module: the length and the end of received strings are not checked. The app always sends terminated strings. | `wasm_module.cpp` | Read |
