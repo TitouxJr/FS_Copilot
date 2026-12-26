@@ -25,7 +25,7 @@ template <typename T> class stream_buffer
 
     template <typename LerpFn> bool interpolate(double t_render, T& out, LerpFn lerp_fn)
     {
-        const auto n = buf_.size();
+        auto n = buf_.size();
         // if (n < 2)
         //     return false;
 
@@ -35,8 +35,10 @@ template <typename T> class stream_buffer
         {
             if (pending_.t_local >= buf_[n - 1].t_local)
             {
+                last_time_ = pending_.t_local;
+                prune(last_time_);
                 buf_.push_back(pending_);
-                return false;
+                n = buf_.size();
             }
             has_pending_ = false;
         }
@@ -74,6 +76,13 @@ template <typename T> class stream_buffer
 
         lerp_fn(a.value, b.value, alpha, out);
         return true;
+    }
+
+    void clear()
+    {
+        buf_.clear();
+        has_pending_ = false;
+        last_time_   = 0;
     }
 
   private:
