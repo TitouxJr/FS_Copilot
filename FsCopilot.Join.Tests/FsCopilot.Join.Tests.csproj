@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FsCopilot/ViewModels/MainViewModel.cs" Link="Production/MainViewModel.cs" />
+    <Compile Include="../FsCopilot/Simulation/MasterSwitch.cs" Link="Production/MasterSwitch.cs" />
+    <Compile Include="../FsCopilot/Simulation/Definitions.cs" Link="Production/Definitions.cs" />
+    <Compile Include="../FsCopilot/Connection/BehaviorControl.cs" Link="Production/BehaviorControl.cs" />
+    <Compile Include="../FsCopilot/Network/INetwork.cs" Link="Production/INetwork.cs" />
+    <Compile Include="../FsCopilot/Network/IPacketCodec.cs" Link="Production/IPacketCodec.cs" />
+    <Compile Include="../FsCopilot/Network/ConnectionState.cs" Link="Production/ConnectionState.cs" />
+    <Compile Include="../FsCopilot/Network/Peer.cs" Link="Production/Peer.cs" />
+    <PackageReference Include="Jint" Version="4.4.1" />
+    <PackageReference Include="ReactiveUI.Avalonia" Version="11.3.8" />
+    <PackageReference Include="Serilog" Version="4.3.0" />
+    <PackageReference Include="System.Reactive" Version="6.1.0" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Reactive.Concurrency" />
+    <Using Include="System.Reactive.Disposables" />
+    <Using Include="System.Reactive.Linq" />
+    <Using Include="System.Reactive.Subjects" />
+    <Using Include="Serilog" />
+  </ItemGroup>
+</Project>

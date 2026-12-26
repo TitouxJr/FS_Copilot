@@ -212,8 +212,8 @@ public class MainViewModel : ReactiveObject, IDisposable
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
 
-                masterSwitch.Join();
                 result = await net.Connect(ConnectionCode, cts.Token);
+                if (result == ConnectionResult.Success) masterSwitch.Join();
             }
             finally
             {
