@@ -1,0 +1,42 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FsCopilot/Simulation/Coordinator.cs" Link="Production/Coordinator.cs" />
+    <Compile Include="../FsCopilot/Simulation/Definitions.cs" Link="Production/Definitions.cs" />
+    <Compile Include="../FsCopilot/Simulation/MasterSwitch.cs" Link="Production/MasterSwitch.cs" />
+    <Compile Include="../FsCopilot/Simulation/Physics.cs" Link="Production/Physics.cs" />
+    <Compile Include="../FsCopilot/Simulation/Surfaces.cs" Link="Production/Surfaces.cs" />
+    <Compile Include="../FsCopilot/Simulation/Skip.cs" Link="Production/Skip.cs" />
+    <Compile Include="../FsCopilot/Connection/SimClient.cs" Link="Production/SimClient.cs" />
+    <Compile Include="../FsCopilot/Connection/SimConnectExtensions.cs" Link="Production/SimConnectExtensions.cs" />
+    <Compile Include="../FsCopilot/Connection/SimVarAttribute.cs" Link="Production/SimVarAttribute.cs" />
+    <Compile Include="../FsCopilot/Connection/Interact.cs" Link="Production/Interact.cs" />
+    <Compile Include="../FsCopilot/Connection/BehaviorControl.cs" Link="Production/BehaviorControl.cs" />
+    <Compile Include="../FsCopilot/Network/INetwork.cs" Link="Production/INetwork.cs" />
+    <Compile Include="../FsCopilot/Network/IPacketCodec.cs" Link="Production/IPacketCodec.cs" />
+    <Compile Include="../FsCopilot/Network/Peer.cs" Link="Production/Peer.cs" />
+    <Compile Include="../FsCopilot/Network/ConnectionState.cs" Link="Production/ConnectionState.cs" />
+    <Compile Include="../FsCopilot/JsonExtensions.cs" Link="Production/JsonExtensions.cs" />
+    <PackageReference Include="Jint" Version="4.4.1" />
+    <!-- This advisory targets YamlStream.Load, which the application does not use. -->
+    <NuGetAuditSuppress Include="https://github.com/advisories/GHSA-r5w3-c3gf-w53h" />
+    <PackageReference Include="YamlDotNet" Version="16.3.0" />
+    <PackageReference Include="Serilog" Version="4.3.0" />
+    <PackageReference Include="System.Reactive" Version="6.1.0" />
+    <Using Include="System.Collections.Concurrent" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Reactive" />
+    <Using Include="System.Reactive.Concurrency" />
+    <Using Include="System.Reactive.Disposables" />
+    <Using Include="System.Reactive.Linq" />
+    <Using Include="System.Reactive.Subjects" />
+    <Using Include="System.Text" />
+    <Using Include="Serilog" />
+  </ItemGroup>
+</Project>
