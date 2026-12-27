@@ -46,9 +46,17 @@ public class Coordinator : IDisposable
 
         _d.Add(_sim.Interactions
             .Where(i => !_ignore.Contains(i.Instrument))
-            .Subscribe(interact => _net.SendAll(interact)));
+            .Subscribe(interact =>
+            {
+                try { _net.SendAll(interact); }
+                catch (Exception e) { Log.Error(e, "[Coordinator] Error sending interaction {Instrument} {Event} {Id}", interact.Instrument, interact.Event, interact.Id); }
+            }));
         _d.Add(_net.Stream<Interact>()
-            .Subscribe(update => _sim.Set(update)));
+            .Subscribe(update =>
+            {
+                try { _sim.Set(update); }
+                catch (Exception e) { Log.Error(e, "[Coordinator] Error applying interaction {Instrument} {Event} {Id}", update.Instrument, update.Event, update.Id); }
+            }));
     }
 
     public void Dispose()
@@ -102,47 +110,77 @@ public class Coordinator : IDisposable
         if (getVar[0] == 'H') simRx = simRx.Delay(TimeSpan.FromMilliseconds(500));
         if (!master) simRx = simRx.Where(_ => !Skip.Should(getVar));
 
+        var sendError = ThrottledError("sending", getVar);
         _cSubs.Add(simRx
             .Subscribe(value =>
             {
-                if (!master && def.Skip != null) Skip.Next(def.Skip);
-                _net.SendAll(new Update(getVar, value), unreliable: master);
-                Log.Verbose("[PACKET] SENT {Name} {Value}", getVar, value);
+                try
+                {
+                    if (!master && def.Skip != null) Skip.Next(def.Skip);
+                    _net.SendAll(new Update(getVar, value), unreliable: master);
+                    Log.Verbose("[PACKET] SENT {Name} {Value}", getVar, value);
+                }
+                catch (Exception e) { sendError(e, value); }
             }));
 
+        var applyError = ThrottledError("applying", getVar);
         _cSubs.Add(_net.Stream<Update>()
             .Where(update => update.Name == getVar)
             .Do(update => Log.Verbose("[PACKET] RECV {Name} {Value}", getVar, update.Value))
             .Where(_ => !master || !_masterSwitch.IsMaster)
             .Subscribe(update =>
             {
-                if (master)
+                try
                 {
-                    var set = def.ParseSet(update.Value, currentValue ?? update.Value, out var units, out var values);
-                    if (values.Length == 0) return;
-                    _sim.Set(set, units, values);
-                }
-                else
-                {
-                    var expression = def.Set(update.Value, currentValue ?? update.Value);
-                    if (string.IsNullOrWhiteSpace(expression)) return;
-                    if (expression.Contains(">K:#"))
+                    if (master)
                     {
                         var set = def.ParseSet(update.Value, currentValue ?? update.Value, out var units, out var values);
                         if (values.Length == 0) return;
-                        Skip.Next(getVar);
                         _sim.Set(set, units, values);
                     }
                     else
                     {
-                        if ((expression.Contains(">K:") || expression.Contains(">B:"))
-                            && expression.Contains("TOGGLE", StringComparison.OrdinalIgnoreCase)
-                            && update.Value.Equals(currentValue)) return;
-                        Skip.Next(getVar);
-                        _sim.Execute(expression);
+                        var expression = def.Set(update.Value, currentValue ?? update.Value);
+                        if (string.IsNullOrWhiteSpace(expression)) return;
+                        if (expression.Contains(">K:#"))
+                        {
+                            var set = def.ParseSet(update.Value, currentValue ?? update.Value, out var units, out var values);
+                            if (values.Length == 0) return;
+                            Skip.Next(getVar);
+                            _sim.Set(set, units, values);
+                        }
+                        else
+                        {
+                            if ((expression.Contains(">K:") || expression.Contains(">B:"))
+                                && expression.Contains("TOGGLE", StringComparison.OrdinalIgnoreCase)
+                                && update.Value.Equals(currentValue)) return;
+                            Skip.Next(getVar);
+                            _sim.Execute(expression);
+                        }
                     }
                 }
+                catch (Exception e) { applyError(e, update.Value); }
             }));
+    }
+
+    // Variable errors can repeat every frame: one Error per 10 s for each subscription, the rest Verbose.
+    private static Action<Exception, object> ThrottledError(string action, string name)
+    {
+        Stopwatch? sinceError = null;
+        var skipped = 0;
+        return (e, value) =>
+        {
+            if (sinceError != null && sinceError.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                skipped++;
+                Log.Verbose(e, "[Coordinator] Error {Action} {Name} {Value}", action, name, value);
+                return;
+            }
+
+            Log.Error(e, "[Coordinator] Error {Action} {Name} {Value} ({Skipped} more since the last error)", action, name, value, skipped);
+            sinceError = Stopwatch.StartNew();
+            skipped = 0;
+        };
     }
 
     private record Update(string Name, object Value)

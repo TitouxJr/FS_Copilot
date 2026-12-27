@@ -62,10 +62,14 @@ public class SimClient : IDisposable
         _exeDefId = RegisterClientStruct<StrMsg>("FSC_EXE", producer: true);
 
         var wasmVersion = new Subject<string>();
+        var readyError = ThrottledError("FSC_READY");
         _consumer.SimClientData
             .Where(e => (DEF)e.dwDefineID == readyDefId && e.dwData is { Length: > 0 })
-            .Select(e => (StrMsg)e.dwData[0])
-            .Subscribe(msg => wasmVersion.OnNext(msg.Msg));
+            .Subscribe(e =>
+            {
+                try { wasmVersion.OnNext(((StrMsg)e.dwData[0]).Msg); }
+                catch (Exception ex) { readyError(ex); }
+            });
 
         WasmReady = wasmVersion
             .Select(v => !string.IsNullOrWhiteSpace(v));
@@ -94,10 +98,9 @@ public class SimClient : IDisposable
         var socketMessages = _consumer.SimClientData
             .ObserveOn(TaskPoolScheduler.Default)
             .Where(e => (DEF)e.dwDefineID == commBusDefId)
-            .Select(e => (StrMsg)e.dwData[0])
-            .Select(msg => msg.Msg)
-            .Do(json => Log.Verbose("[SimConnect] RECV: {json}", json))
-            .Select(json => JsonDocument.Parse(json).RootElement)
+            .Select(ParseBusMessage)
+            .Where(json => json.HasValue)
+            .Select(json => json!.Value)
             .Replay(0).RefCount();
 
        _hEvents = socketMessages
@@ -110,8 +113,15 @@ public class SimClient : IDisposable
             .Select(json => new Interact(json.String("instrument"), json.String("event"), json.String("id"), json.StringOrNull("value")))
             .Replay(0).RefCount();
 
+       var conflictError = ThrottledError("L:YourControlsPanelId");
        _conflict = Stream("L:YourControlsPanelId", "number")
-           .Select(value => Convert.ToInt32(value) > 0)
+           .Select(value =>
+           {
+               try { return (bool?)(Convert.ToInt32(value) > 0); }
+               catch (Exception e) { conflictError(e); return null; }
+           })
+           .Where(conflict => conflict.HasValue)
+           .Select(conflict => conflict!.Value)
            .DistinctUntilChanged()
            .Replay(0).RefCount();
 
@@ -134,6 +144,46 @@ public class SimClient : IDisposable
 
            return defId;
        }
+    }
+
+    private static JsonElement? ParseBusMessage(SIMCONNECT_RECV_CLIENT_DATA data)
+    {
+        string? json = null;
+        try
+        {
+            json = ((StrMsg)data.dwData[0]).Msg;
+            Log.Verbose("[SimConnect] RECV: {json}", json);
+            var root = JsonDocument.Parse(json).RootElement;
+            if (root.ValueKind != JsonValueKind.Object) throw new JsonException("Message is not a JSON object");
+            // A lone surrogate escape passes Parse and only throws when the string is read.
+            foreach (var field in (string[])["type", "name", "instrument", "event", "id", "value"]) root.StringOrNull(field);
+            return root;
+        }
+        catch (Exception e)
+        {
+            Log.Error(e, "[SimConnect] Invalid message skipped: {json}", json);
+            return null;
+        }
+    }
+
+    // Sim data errors can repeat every frame: one Error per 10 s for each subscription, the rest Verbose.
+    private static Action<Exception> ThrottledError(string stream)
+    {
+        Stopwatch? sinceError = null;
+        var skipped = 0;
+        return e =>
+        {
+            if (sinceError != null && sinceError.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                skipped++;
+                Log.Verbose(e, "[SimConnect] {Stream} item skipped", stream);
+                return;
+            }
+
+            Log.Error(e, "[SimConnect] {Stream} item skipped ({Skipped} more since the last error)", stream, skipped);
+            sinceError = Stopwatch.StartNew();
+            skipped = 0;
+        };
     }
 
     public void Dispose()
@@ -347,6 +397,7 @@ public class SimClient : IDisposable
             var scheduler = new EventLoopScheduler();
             var started = false;
             ulong seq = 0;
+            var error = ThrottledError(typeof(T).Name);
 
             var sub = _consumer.SimObjectData
                 .ObserveOn(TaskPoolScheduler.Default)
@@ -361,7 +412,8 @@ public class SimClient : IDisposable
                     }
 
                     seq++;
-                    observer.OnNext((T)e.dwData[0]);
+                    try { observer.OnNext((T)e.dwData[0]); }
+                    catch (Exception ex) { error(ex); }
                 },
                 observer.OnError,
                 observer.OnCompleted);
@@ -405,10 +457,12 @@ public class SimClient : IDisposable
             var reqId = (REQ)Interlocked.Increment(ref _requestId);
 
             var consumer = _consumers[(Interlocked.Increment(ref _rrIndex) & int.MaxValue) % _consumers.Length];
+            var error = ThrottledError(key);
             var sub = consumer.SimObjectData.ObserveOn(TaskPoolScheduler.Default).Subscribe(e =>
                 {
                     if ((DEF)e.dwDefineID != defId) return;
-                    if (e.dwData is { Length: > 0 }) observer.OnNext(e.dwData[0]);
+                    try { if (e.dwData is { Length: > 0 }) observer.OnNext(e.dwData[0]); }
+                    catch (Exception ex) { error(ex); }
                 },
                 observer.OnError,
                 observer.OnCompleted);
@@ -451,12 +505,19 @@ public class SimClient : IDisposable
     private IObservable<object> ClientVar(string datumName, string sUnits) =>
         (IObservable<object>)_streams.GetOrAdd($"ClientVar_{datumName}", key => Observable.Create<object>(observer =>
         {
+            var error = ThrottledError(key);
             var sub = _consumer.SimClientData
                 .ObserveOn(TaskPoolScheduler.Default)
                 .Where(e => (DEF)e.dwDefineID == _varWatchDefId && e.dwData is { Length: > 0 })
-                .Select(e => (VarMsg)e.dwData[0])
-                .Where(e => e.Name.Equals(datumName, StringComparison.InvariantCultureIgnoreCase))
-                .Subscribe(e => observer.OnNext(e.Value),
+                .Subscribe(e =>
+                    {
+                        try
+                        {
+                            var msg = (VarMsg)e.dwData[0];
+                            if (msg.Name.Equals(datumName, StringComparison.InvariantCultureIgnoreCase)) observer.OnNext(msg.Value);
+                        }
+                        catch (Exception ex) { error(ex); }
+                    },
                     observer.OnError,
                     observer.OnCompleted);
 
@@ -505,11 +566,13 @@ public class SimClient : IDisposable
             var groupId = (DEF)0;
 
             var consumer = _consumers[(Interlocked.Increment(ref _rrIndex) & int.MaxValue) % _consumers.Length];
+            var error = ThrottledError(key);
             var sub = consumer.SimEventData.ObserveOn(TaskPoolScheduler.Default).Subscribe(e =>
                 {
                     if ((DEF)e.uGroupID != groupId) return;
                     if ((DEF)e.uEventID != defId) return;
-                    observer.OnNext(e.dwData);
+                    try { observer.OnNext(e.dwData); }
+                    catch (Exception ex) { error(ex); }
                 },
                 observer.OnError,
                 observer.OnCompleted);
@@ -536,7 +599,11 @@ public class SimClient : IDisposable
         {
             var sub = _hEvents
                 .Where(ev => ev.Equals(name[2..]))
-                .Subscribe(row => observer.OnNext(DefaultHValue));
+                .Subscribe(row =>
+                {
+                    try { observer.OnNext(DefaultHValue); }
+                    catch (Exception e) { Log.Error(e, "[SimConnect] {Stream} item skipped", name); }
+                });
 
             return () => sub.Dispose();
         }).Replay(1).RefCount());
