@@ -46,12 +46,24 @@ public class Definitions : IReadOnlyCollection<Definition>
     [DynamicDependency(DynamicallyAccessedMemberTypes.PublicProperties | DynamicallyAccessedMemberTypes.NonPublicConstructors, typeof(Config.Link))]
     private static Config? ParseConfig(string yaml) => Deserializer.Deserialize<Config?>(yaml);
 
-    public static bool TryLoadTree(string path, out DefinitionNode node)
+    public static bool TryLoadTree(string path, out DefinitionNode node) =>
+        TryLoadTree(path, new(StringComparer.OrdinalIgnoreCase), new(StringComparer.OrdinalIgnoreCase), out node);
+
+    // ancestors: files on the current include path; reported: circular includes already logged during this load.
+    private static bool TryLoadTree(string path, HashSet<string> ancestors, HashSet<string> reported, out DefinitionNode node)
     {
         Config? cfg;
+        string file;
         try
         {
-            var cfgFile = File.ReadAllText(Path.Combine([AppContext.BaseDirectory, "Definitions", ..path.Split('/')])).Trim();
+            file = Path.GetFullPath(Path.Combine([AppContext.BaseDirectory, "Definitions", ..path.Split('/')]));
+            if (ancestors.Contains(file))
+            {
+                if (reported.Add(file)) Log.Warning("[Definitions] Skipped circular include {Module}", path);
+                node = DefinitionNode.Empty;
+                return false;
+            }
+            var cfgFile = File.ReadAllText(file).Trim();
             if (string.IsNullOrWhiteSpace(cfgFile))
             {
                 node = DefinitionNode.Empty;
@@ -84,15 +96,17 @@ public class Definitions : IReadOnlyCollection<Definition>
             .Where(m => !string.IsNullOrWhiteSpace(m.Get))
             .Select(m => new Definition(true, m.Get, m.Set, m.Skp)).ToArray();
         var ignore = (cfg.Ignore ?? []).Where(i => !string.IsNullOrWhiteSpace(i)).Select(i => i.Trim()).ToArray();
+        ancestors.Add(file);
         node = new(path, (cfg.Include ?? [])
             .Select(i =>
             {
-                var loaded = TryLoadTree(i, out var child);
+                var loaded = TryLoadTree(i, ancestors, reported, out var child);
                 return (loaded, child);
             })
             .Where(def => def.loaded)
             .Select(def => def.child)
             .ToArray(), master, shared, ignore);
+        ancestors.Remove(file);
         return true;
     }
 
@@ -214,7 +228,14 @@ public partial class Definition
 {
     [GeneratedRegex(@"^(?<args>.*?)\s*\(\>\s*(?<name>[^,\)]+)\s*(?:,\s*(?<units>[^\)]+))?\s*\)$", RegexOptions.CultureInvariant)]
     private static partial Regex SetRegex();
-    
+
+    // Limits that stop a runaway profile script; the statement count does not depend on machine load.
+    private const int MaxScriptStatements = 10_000;
+    private const int MaxScriptRecursion = 64;
+    private const long MaxScriptMemory = 16 * 1024 * 1024;
+    private const int MaxScriptArraySize = 10_000;
+    private static readonly TimeSpan ScriptTimeout = TimeSpan.FromSeconds(1);
+
     private readonly string? _set;
     public bool Shared { get; init; }
     public string Get { get; init; }
@@ -248,7 +269,14 @@ public partial class Definition
         {
             try
             {
-                var engine = new Engine().SetValue("value", value).SetValue("current", current);
+                var engine = new Engine(options => options
+                        .MaxStatements(MaxScriptStatements)
+                        .LimitRecursion(MaxScriptRecursion)
+                        .LimitMemory(MaxScriptMemory)
+                        .MaxArraySize(MaxScriptArraySize)
+                        .TimeoutInterval(ScriptTimeout)
+                        .RegexTimeoutInterval(ScriptTimeout))
+                    .SetValue("value", value).SetValue("current", current);
                 return engine.Evaluate(_set).AsString();
             }
             catch (Exception e)
