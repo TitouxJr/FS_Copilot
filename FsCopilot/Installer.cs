@@ -191,8 +191,11 @@ public class Installer
                 var fullPath = Path.GetFullPath(Path.Combine(ProfilesPath, safeRelativePath));
                 var profilesRootFullPath = Path.GetFullPath(ProfilesPath);
 
-                if (!fullPath.StartsWith(profilesRootFullPath, StringComparison.OrdinalIgnoreCase))
+                if (!fullPath.StartsWith(profilesRootFullPath + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+                {
+                    Log.Warning("[Application] Skipped profile outside the Definitions folder: {Path}", profile.RelativePath);
                     continue;
+                }
 
                 var directory = Path.GetDirectoryName(fullPath);
                 if (!string.IsNullOrEmpty(directory))
