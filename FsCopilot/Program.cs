@@ -78,7 +78,7 @@ sealed class Program
                     
                     if (!isDev)
                     {
-                        services.AddSingleton<INetwork>(new HybridNetwork("p2p.fscopilot.com", peerId, name));
+                        services.AddSingleton<INetwork>(_ => new HybridNetwork("p2p.fscopilot.com", peerId, name));
                         // services.AddSingleton<INetwork>(!isExperimental
                         //     ? new P2PNetwork("p2p.fscopilot.com", peerId, name)
                         //     : new HybridNetwork("p2p.fscopilot.com", peerId, name));
