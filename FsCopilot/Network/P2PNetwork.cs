@@ -12,8 +12,15 @@ public sealed class P2PNetwork : INetwork, IDisposable
     private const int StunPort = 3480;
     
     private static readonly TimeSpan IntroduceInterval = TimeSpan.FromSeconds(20);
+    // HybridNetwork gives a direct attempt 4 s: keep most of it for the connection.
+    private static readonly TimeSpan RouterSearchWait = TimeSpan.FromSeconds(1.5);
+    // The STUN server polls every 15 ms, CALLs first: a CALL in the same tick as our first introduction is rejected.
+    private static readonly TimeSpan FirstIntroductionWait = TimeSpan.FromMilliseconds(150);
     
     private readonly CancellationTokenSource _cts = new();
+    // True once the socket is open, false if it never will be.
+    private readonly TaskCompletionSource<bool> _opened = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly object _netLock = new();
     private readonly EventBasedNatPunchListener _natListener = new();
     private readonly EventBasedNetListener _netListener = new();
     private readonly ConcurrentDictionary<Type, object> _streams = new();
@@ -31,6 +38,8 @@ public sealed class P2PNetwork : INetwork, IDisposable
     private readonly NetManager _net;
 
     private IPEndPoint? _stunEndpoint;
+    // Written once, under _netLock, by the first EnsureIntroduced that succeeds.
+    private long? _firstIntroducedAt;
 
     public IObservable<ICollection<Peer>> Peers { get; }
 
@@ -84,7 +93,8 @@ public sealed class P2PNetwork : INetwork, IDisposable
     public void Dispose()
     {
         _cts.Cancel();
-        _net.Stop();
+        _opened.TrySetResult(false);
+        lock (_netLock) _net.Stop();
         _publish.OnCompleted();
 
         foreach (var subj in _streams.Values)
@@ -96,31 +106,22 @@ public sealed class P2PNetwork : INetwork, IDisposable
 
     private async Task Start(CancellationToken ct)
     {
-        var portMapper = PortMapper.Upnp;
-        var device = await GetNat(portMapper, ct);
-        if (device == null)
+        // Open.NAT works synchronously before its first await.
+        var search = Task.Run(() => FindRouter(ct));
+        var opened = false;
+        try
         {
-            portMapper = PortMapper.Pmp;
-            await GetNat(portMapper, ct);
+            await Task.WhenAny(search, Task.Delay(RouterSearchWait, ct));
+            opened = Open(search.IsCompletedSuccessfully ? search.Result.Device : null, ct);
         }
-        
-        if (device != null)
+        finally
         {
-            try
-            {
-                _net.Start(device.LocalAddress, IPAddress.IPv6Any, 0);
-                Log.Information("[Peer2Peer] BIND {Address}", device.LocalAddress);
-            }
-            catch (Exception)
-            {
-                _net.Start();
-            }
+            _opened.TrySetResult(opened);
         }
-        else
-        {
-            _net.Start();
-            return;
-        }
+        if (!opened) return;
+
+        var (device, portMapper) = await search;
+        if (device == null) return;
 
         try
         {
@@ -129,6 +130,43 @@ public sealed class P2PNetwork : INetwork, IDisposable
                 device.HostEndPoint.Address, new IPEndPoint(device.LocalAddress, _net.LocalPort));
         }
         catch { /* ignore */ }
+    }
+
+    private bool Open(NatDevice? device, CancellationToken ct)
+    {
+        // Dispose cancels, then stops under this lock: no socket is left open.
+        lock (_netLock)
+        {
+            if (ct.IsCancellationRequested) return false;
+
+            try
+            {
+                if (device != null && _net.Start(device.LocalAddress, IPAddress.IPv6Any, 0))
+                {
+                    Log.Information("[Peer2Peer] BIND {Address}", device.LocalAddress);
+                    return true;
+                }
+            }
+            catch (Exception) { /* use any address */ }
+
+            try
+            {
+                if (_net.Start()) return true;
+                Log.Error("[Peer2Peer] Failed to open the socket");
+            }
+            catch (Exception e) { Log.Error(e, "[Peer2Peer] Failed to open the socket"); }
+
+            return false;
+        }
+    }
+
+    // One search after the other: Open.NAT keeps a static device list that is not thread-safe.
+    private static async Task<(NatDevice? Device, PortMapper Mapper)> FindRouter(CancellationToken ct)
+    {
+        var device = await GetNat(PortMapper.Upnp, ct);
+        return device != null
+            ? (device, PortMapper.Upnp)
+            : (await GetNat(PortMapper.Pmp, ct), PortMapper.Pmp);
     }
 
     private static async Task<NatDevice?> GetNat(PortMapper mapper, CancellationToken ct)
@@ -165,6 +203,7 @@ public sealed class P2PNetwork : INetwork, IDisposable
     private async Task IntroduceLoop(CancellationToken ct)
     {
         await Task.Delay(1000, ct);
+        if (!await _opened.Task.WaitAsync(ct)) return;
         while (!ct.IsCancellationRequested)
         {
             try
@@ -329,6 +368,9 @@ public sealed class P2PNetwork : INetwork, IDisposable
         {
             await EnsureIntroduced(ct).ConfigureAwait(false);
 
+            var wait = FirstIntroductionWait - Stopwatch.GetElapsedTime(_firstIntroducedAt!.Value);
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, ct).ConfigureAwait(false);
+
             AskIntroduce(target);
 
             using var reg = ct.Register(
@@ -397,7 +439,17 @@ public sealed class P2PNetwork : INetwork, IDisposable
 
         if (_stunEndpoint is null)
             throw new InvalidOperationException("STUN endpoint resolution failed");
-        _net.NatPunchModule.SendNatIntroduceRequest(_stunEndpoint, _peerId);
+
+        // LiteNetLib silently drops what is sent before the socket is open.
+        if (!await _opened.Task.WaitAsync(ct))
+            throw new InvalidOperationException("Socket is not open");
+
+        // LiteNetLib writes these requests in one shared buffer.
+        lock (_netLock)
+        {
+            _net.NatPunchModule.SendNatIntroduceRequest(_stunEndpoint, _peerId);
+            _firstIntroducedAt ??= Stopwatch.GetTimestamp();
+        }
     }
 
     private void AskIntroduce(string targetPeerId)
