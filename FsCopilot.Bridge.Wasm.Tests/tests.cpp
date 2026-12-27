@@ -843,6 +843,16 @@ void normal_flow(const bool jitter)
 void flow_steady(const int) { normal_flow(false); }
 void flow_jitter(const int) { normal_flow(true); }
 
+// The app writes a str_msg to FSC_EXE and the module reads one, so a smaller area cuts long expressions.
+void exe_area_size(const int)
+{
+    const size_t expected   = sizeof(fsc::protocol::str_msg);
+    const size_t area       = fsc_fake_area_sizes()[def_exe];
+    const size_t definition = fsc_fake_definition_sizes()[def_exe];
+    check("FSC_EXE area has the size of str_msg", area == expected, format("%zu bytes, %zu expected", area, expected));
+    check("FSC_EXE definition has the size of str_msg", definition == expected, format("%zu bytes, %zu expected", definition, expected));
+}
+
 struct scenario
 {
     const char* name;
@@ -869,7 +879,8 @@ const scenario k_scenarios[] = {{"1 app silent", 20, app_silent},
                                 {"4+5 data stops, control=2 continues", 20, data_stops},
                                 {"5 data late by 3 s", 20, data_late},
                                 {"5+6 normal flow, steady", 1, flow_steady},
-                                {"5+6 normal flow, jitter", 1, flow_jitter}};
+                                {"5+6 normal flow, jitter", 1, flow_jitter},
+                                {"7 size of the FSC_EXE area", 1, exe_area_size}};
 
 // ---------------------------------------------------------------- processes and results
 

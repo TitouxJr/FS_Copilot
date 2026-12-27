@@ -9,7 +9,8 @@ They cover what the module writes to the aircraft, with both frame ticks (the cl
 3. the aircraft becomes slave again, including late packets and late freeze reports;
 4. the data stops while control messages continue;
 5. the size of the sample buffers;
-6. the normal flow, steady and with jitter.
+6. the normal flow, steady and with jitter;
+7. the size of the FSC_EXE client data area.
 
 ## Build and run
 

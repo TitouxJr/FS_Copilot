@@ -1,5 +1,6 @@
 // Test fake, not the SimConnect SDK header. Only the names and fields wasm_module.cpp uses, with made-up values and layout.
 #pragma once
+#include <unordered_map>
 #include "MSFS/MSFS_WindowsTypes.h"
 
 enum
@@ -40,6 +41,19 @@ inline fsc_fake_dispatch_fn& fsc_fake_dispatch()
     return fn;
 }
 
+// Sizes the module gave for its client data areas and definitions, per id. A definition is the sum of its parts.
+inline std::unordered_map<DWORD, DWORD>& fsc_fake_area_sizes()
+{
+    static std::unordered_map<DWORD, DWORD> sizes;
+    return sizes;
+}
+
+inline std::unordered_map<DWORD, DWORD>& fsc_fake_definition_sizes()
+{
+    static std::unordered_map<DWORD, DWORD> sizes;
+    return sizes;
+}
+
 template <typename... Args> HRESULT SimConnect_Open(HANDLE* sim, Args&&...)
 {
     static int opened;
@@ -57,7 +71,15 @@ template <typename... Args> HRESULT SimConnect_Close(Args&&...) { return 0; }
 template <typename... Args> HRESULT SimConnect_AddToDataDefinition(Args&&...) { return 0; }
 template <typename... Args> HRESULT SimConnect_RequestDataOnSimObject(Args&&...) { return 0; }
 template <typename... Args> HRESULT SimConnect_MapClientDataNameToID(Args&&...) { return 0; }
-template <typename... Args> HRESULT SimConnect_CreateClientData(Args&&...) { return 0; }
-template <typename... Args> HRESULT SimConnect_AddToClientDataDefinition(Args&&...) { return 0; }
+template <typename... Args> HRESULT SimConnect_CreateClientData(HANDLE, const DWORD id, const DWORD size, Args&&...)
+{
+    fsc_fake_area_sizes()[id] = size;
+    return 0;
+}
+template <typename... Args> HRESULT SimConnect_AddToClientDataDefinition(HANDLE, const DWORD id, DWORD /*offset*/, const DWORD size, Args&&...)
+{
+    fsc_fake_definition_sizes()[id] += size;
+    return 0;
+}
 template <typename... Args> HRESULT SimConnect_RequestClientData(Args&&...) { return 0; }
 template <typename... Args> HRESULT SimConnect_SetClientData(Args&&...) { return 0; }

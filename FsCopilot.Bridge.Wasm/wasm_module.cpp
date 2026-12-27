@@ -358,8 +358,8 @@ extern "C" MSFS_CALLBACK void module_init(void)
 
     // set
     (void)SimConnect_MapClientDataNameToID(h_sim, "FSC_EXE", def_exe);
-    (void)SimConnect_CreateClientData(h_sim, def_exe, sizeof(fsc::protocol::var_set), 0);
-    (void)SimConnect_AddToClientDataDefinition(h_sim, def_exe, 0, sizeof(fsc::protocol::var_set), 0, 0);
+    (void)SimConnect_CreateClientData(h_sim, def_exe, sizeof(fsc::protocol::str_msg), 0);
+    (void)SimConnect_AddToClientDataDefinition(h_sim, def_exe, 0, sizeof(fsc::protocol::str_msg), 0, 0);
     (void)SimConnect_RequestClientData(h_sim, def_exe, def_exe, def_exe, SIMCONNECT_CLIENT_DATA_PERIOD_ON_SET, 0, 0, 0, 0);
 
     (void)SimConnect_CallDispatch(h_sim, dispatch, nullptr);
