@@ -1,0 +1,19 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net9.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <!-- The linked Program.cs has its own Main. -->
+    <StartupObject>StartupTests</StartupObject>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../FsCopilot/Program.cs" Link="Production/Program.cs" />
+    <Compile Include="../FsCopilot/GlobalUsings.cs" Link="Production/GlobalUsings.cs" />
+    <Compile Include="../FsCopilot/Random.cs" Link="Production/Random.cs" />
+    <PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="9.0.10" />
+    <PackageReference Include="Serilog.Sinks.Console" Version="6.0.0" />
+    <PackageReference Include="Serilog.Sinks.File" Version="7.0.0" />
+    <PackageReference Include="System.Reactive" Version="6.1.0" />
+  </ItemGroup>
+</Project>
