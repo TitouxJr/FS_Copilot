@@ -51,6 +51,9 @@ public sealed class RelayNetwork : INetwork, IDisposable
 
     public IObservable<ICollection<Peer>> Peers { get; }
 
+    internal event Action<string>? LinkUp;
+    internal event Action<string>? LinkLost;
+
     public RelayNetwork(string host, string peerId, string name, bool autoConnect = true)
     {
         _host = host;
@@ -164,7 +167,12 @@ public sealed class RelayNetwork : INetwork, IDisposable
         }
     }
 
-    public async Task<ConnectionResult> Connect(string target, CancellationToken ct)
+    internal bool IsLinked(string id) => _peers.ContainsKey(id);
+
+    public Task<ConnectionResult> Connect(string target, CancellationToken ct) => Connect(target, () => true, ct);
+
+    // claim: false when the peer got linked another way, then no relay link is asked for.
+    internal async Task<ConnectionResult> Connect(string target, Func<bool> claim, CancellationToken ct)
     {
         if (target.Trim().Equals(_peerId, StringComparison.OrdinalIgnoreCase)) return ConnectionResult.Failed;
         
@@ -175,6 +183,9 @@ public sealed class RelayNetwork : INetwork, IDisposable
             var waiter = new TaskCompletionSource<ConnectionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             if (!_connectWaiters.TryAdd(target, waiter))
                 return ConnectionResult.Failed;
+
+            // Checked after registering: the server does not answer if the partner has just made the link.
+            if (IsLinked(target) || !claim()) return ConnectionResult.Success;
 
             SendConnectIntent(target);
 
@@ -281,6 +292,7 @@ public sealed class RelayNetwork : INetwork, IDisposable
     {
         _relayPeer = null;
         // Links are implicitly gone when relay connection is gone
+        var lost = _peers.Keys;
         _peers.Clear();
         _publish.OnNext(Unit.Default);
 
@@ -296,6 +308,8 @@ public sealed class RelayNetwork : INetwork, IDisposable
         {
             Log.Debug("[Relay] DIS RELAY ({Reason})", info.Reason);
         }
+
+        foreach (var id in lost) LinkLost?.Invoke(id);
     }
 
     private enum ControlType : byte
@@ -387,6 +401,7 @@ public sealed class RelayNetwork : INetwork, IDisposable
     private void OnLinkReady(string otherPeerId)
     {
         _peers.TryAdd(otherPeerId, new(otherPeerId, Name: string.Empty, Ping: 0, Transport: Peer.TransportKind.Relay));
+        LinkUp?.Invoke(otherPeerId);
         _publish.OnNext(Unit.Default);
 
         if (_connectWaiters.TryGetValue(otherPeerId, out var tcs))
@@ -405,12 +420,19 @@ public sealed class RelayNetwork : INetwork, IDisposable
 
     private void OnLinkClosed(string otherPeerId, string code, string message)
     {
-        if (_peers.TryRemove(otherPeerId, out _)) _publish.OnNext(Unit.Default);
+        // A LinkReady sent before the server handled our Disconnect is void
+        if (code == "LEFT_ALL") _peers.Clear();
+
+        var removed = _peers.TryRemove(otherPeerId, out _);
+        if (removed || code == "LEFT_ALL") _publish.OnNext(Unit.Default);
 
         if (_connectWaiters.TryGetValue(otherPeerId, out var tcs))
             tcs.TrySetResult(ConnectionResult.Failed);
 
         Log.Debug("[Relay] DIS {PeerId} ({Reason})", otherPeerId, code);
+
+        // PEER_LEFT: the partner chose to leave
+        if (removed && code == "PEER_DISCONNECTED") LinkLost?.Invoke(otherPeerId);
     }
 
     private void OnError(string otherPeerId, string code, string message)

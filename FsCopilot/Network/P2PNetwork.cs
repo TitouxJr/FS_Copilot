@@ -23,6 +23,11 @@ public sealed class P2PNetwork : INetwork, IDisposable
     
     private readonly ConcurrentDictionary<string, string> _peerNames = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ConnectionResult>> _connectWaiters = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Link> _links = new(StringComparer.Ordinal); // the link in use per peer, also the lock
+    private readonly HashSet<string> _yielded = new(StringComparer.Ordinal); // the relay is about to take these
+    private readonly Dictionary<IPEndPoint, long> _dialed = new(); // when, polling loop only
+    internal Func<string, bool>? Relayed { get; set; }
+    internal event Action<string>? LinkLost;
     
     private readonly string _host;
     private readonly string _peerId;
@@ -56,20 +61,18 @@ public sealed class P2PNetwork : INetwork, IDisposable
         _netListener.NetworkReceiveEvent += OnMessage;
         _netListener.NetworkReceiveUnconnectedEvent += OnUnconnected;
 
-        var peers = new List<NetPeer>();
         Peers = Observable.Interval(TimeSpan.FromSeconds(1))
             .ObserveOn(TaskPoolScheduler.Default)
             .Select(_ =>
             {
-                _net.GetPeersNonAlloc(peers, ConnectionState.Any);
-                return peers
-                    .Where(p => p.Tag is string)
-                    .Select(p => new Peer(
-                        (string)p.Tag, 
-                        _peerNames.TryGetValue((string)p.Tag, out var peerName) ? peerName : string.Empty, 
-                        p.Ping,
-                        Peer.TransportKind.Direct))
-                    .ToArray();
+                lock (_links)
+                    return _links
+                        .Select(l => new Peer(
+                            l.Key,
+                            _peerNames.TryGetValue(l.Key, out var peerName) ? peerName : string.Empty,
+                            l.Value.Peer.Ping,
+                            Peer.TransportKind.Direct))
+                        .ToArray();
             })
             .Publish()
             .RefCount();
@@ -184,6 +187,12 @@ public sealed class P2PNetwork : INetwork, IDisposable
         
         var targetPeer = parts.Skip(1).First(p => p != _peerId);
         Log.Debug("[Peer2Peer] NAT {Peer} -> {Address}",targetPeer, endpoint);
+        if (IsRefused(targetPeer)) return;
+
+        // Raised for the internal and the external endpoint, which can be the same. A second dial could
+        // replace the link just accepted from the partner, on one side only. LiteNetLib retries by itself.
+        if (_dialed.TryGetValue(endpoint, out var last) && Stopwatch.GetElapsedTime(last).TotalSeconds < 1) return;
+        _dialed[endpoint] = Stopwatch.GetTimestamp();
 
         var peer = _net.Connect(endpoint, $"{_peerId}|{targetPeer}|{_codecs.Schema}");
         if (peer == null) return; // already awaiting
@@ -211,6 +220,12 @@ public sealed class P2PNetwork : INetwork, IDisposable
     {
         var peerId = peer.Tag as string ?? string.Empty;
         Log.Debug("[Peer2Peer] CON {Peer} -> {Address}", peerId, new IPEndPoint(peer.Address, peer.Port));
+
+        if (!string.IsNullOrEmpty(peerId) && !Admit(peerId, peer))
+        {
+            peer.Disconnect();
+            return;
+        }
 
         if (!string.IsNullOrEmpty(peerId) && _connectWaiters.TryGetValue(peerId, out var tcs))
             tcs.TrySetResult(ConnectionResult.Success);
@@ -253,6 +268,10 @@ public sealed class P2PNetwork : INetwork, IDisposable
         // If we were waiting for this connection and it died -> fail
         if (_connectWaiters.TryGetValue(peerId, out var waiter))
             waiter.TrySetResult(ConnectionResult.Failed);
+
+        if (Forget(peerId, peer) && info.Reason is DisconnectReason.Timeout or DisconnectReason.PeerNotFound
+                or DisconnectReason.HostUnreachable or DisconnectReason.NetworkUnreachable)
+            LinkLost?.Invoke(peerId);
     }
 
     private void OnMessage(NetPeer peer, NetPacketReader reader, byte channel, DeliveryMethod method)
@@ -264,6 +283,7 @@ public sealed class P2PNetwork : INetwork, IDisposable
             return;
         }
 
+        if (!Accepts(peer)) return;
         if (!_streams.TryGetValue(packet.GetType(), out var subjObj)) return;
         var onNextMethod = subjObj.GetType().GetMethod("OnNext");
         onNextMethod!.Invoke(subjObj, [packet]);
@@ -356,14 +376,122 @@ public sealed class P2PNetwork : INetwork, IDisposable
         }
     }
 
-    public void Disconnect() => _net.DisconnectAll();
+    public void Disconnect()
+    {
+        lock (_links) _links.Clear();
+        _net.DisconnectAll();
+    }
+
+    internal bool IsLinked(string id)
+    {
+        lock (_links)
+            return _links.TryGetValue(id, out var link) && link.Peer.ConnectionState == ConnectionState.Connected;
+    }
+
+    // False if a direct link is in use. Otherwise direct links to this peer are refused until Unyield.
+    internal bool Yield(string id)
+    {
+        lock (_links)
+        {
+            if (IsLinked(id)) return false;
+            _yielded.Add(id);
+            return true;
+        }
+    }
+
+    internal void Unyield(string id)
+    {
+        lock (_links) _yielded.Remove(id);
+    }
+
+    internal void Close(string id)
+    {
+        lock (_links) _links.Remove(id);
+        foreach (var peer in PeersOf(id, ConnectionState.Any)) peer.Disconnect();
+        if (_connectWaiters.TryGetValue(id, out var tcs)) tcs.TrySetResult(ConnectionResult.Failed);
+    }
+
+    private bool IsRefused(string id)
+    {
+        lock (_links) return _yielded.Contains(id) || Relayed?.Invoke(id) == true;
+    }
+
+    // A live link gets a ping every second.
+    private static bool IsLive(NetPeer peer) =>
+        peer.ConnectionState == ConnectionState.Connected && peer.TimeSinceLastPacket <= 3000;
+
+    private List<NetPeer> PeersOf(string id, ConnectionState state)
+    {
+        var peers = new List<NetPeer>();
+        _net.GetPeersNonAlloc(peers, state);
+        return peers.FindAll(p => p.Tag as string == id);
+    }
+
+    // Decides on a new link: use it, keep it as a spare, or have it closed (false).
+    private bool Admit(string id, NetPeer peer)
+    {
+        lock (_links)
+        {
+            if (IsRefused(id)) return false;
+            // Only one side may close the new link, or each could close a different one.
+            if (_links.TryGetValue(id, out var link) && link.Peer != peer && IsLive(link.Peer))
+                return string.CompareOrdinal(_peerId, id) > 0;
+
+            // A stale link stays as a spare: it may be live for the partner, who then closes the new one,
+            // and Forget falls back to it. If it is dead it times out by itself.
+            _links[id] = new(peer);
+            return true;
+        }
+    }
+
+    // True if packets from this link are to be handled.
+    private bool Accepts(NetPeer peer)
+    {
+        lock (_links)
+        {
+            if (peer.Tag is not string id || IsRefused(id) || !_links.TryGetValue(id, out var link)) return false;
+            if (link.Peer == peer) return link.Heard = true;
+            if (peer.ConnectionState != ConnectionState.Connected) return false;
+            if (!link.Heard || !IsLive(link.Peer))
+            {
+                // The partner chose this one.
+                _links[id] = new(peer) { Heard = true };
+                return true;
+            }
+        }
+
+        // The partner sends on both links (version without a single link per peer).
+        peer.Disconnect();
+        return false;
+    }
+
+    // True if this was the link in use and no other one replaces it.
+    private bool Forget(string id, NetPeer peer)
+    {
+        lock (_links)
+        {
+            if (!_links.TryGetValue(id, out var link) || link.Peer != peer) return false;
+            _links.Remove(id);
+            if (PeersOf(id, ConnectionState.Connected).FirstOrDefault() is not { } spare) return true;
+            _links[id] = new(spare);
+            return false;
+        }
+    }
+
+    private sealed class Link(NetPeer peer)
+    {
+        public readonly NetPeer Peer = peer;
+        public bool Heard;
+    }
 
     public void SendAll<TPacket>(TPacket packet, bool unreliable = false) where TPacket : notnull
     {
         var data = _codecs.Encode(packet);
         if (data.Length == 0) return;
         var method = unreliable ? DeliveryMethod.Sequenced : DeliveryMethod.ReliableOrdered;
-        _net.SendToAll(data, method);
+        NetPeer[] targets;
+        lock (_links) targets = _links.Where(l => !IsRefused(l.Key)).Select(l => l.Value.Peer).ToArray();
+        foreach (var peer in targets) peer.Send(data, method);
     }
 
     public IObservable<TPacket> Stream<TPacket>() =>
