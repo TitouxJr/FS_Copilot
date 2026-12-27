@@ -210,14 +210,41 @@ public class SimClient : IDisposable
             writer.WriteString("id", interact.Id);
             writer.WriteString("value", interact.Value);
         });
+        var size = StrMsgBytes(msg);
+        if (size > Marshal.SizeOf<StrMsg>())
+        {
+            Log.Warning("[SimConnect] Interaction {Instrument}/{Event}/{Id} not sent: {Size} bytes, limit {Limit}",
+                interact.Instrument, interact.Event, interact.Id, size, Marshal.SizeOf<StrMsg>());
+            return;
+        }
         _producer.Post(sim => sim.SetClientData(_commBusDefId, _commBusDefId, SIMCONNECT_CLIENT_DATA_SET_FLAG.DEFAULT, 0, new StrMsg { Msg = msg }));
     }
 
     public void Execute(string expression)
     {
         if (string.IsNullOrWhiteSpace(expression)) return;
+        var size = StrMsgBytes(expression);
+        if (size > Marshal.SizeOf<StrMsg>())
+        {
+            Log.Warning("[SimConnect] Expression {Start}... not sent: {Size} bytes, limit {Limit}",
+                expression[..Math.Min(expression.Length, 80)], size, Marshal.SizeOf<StrMsg>());
+            return;
+        }
         _producer.Post(sim => sim.SetClientData(_exeDefId, _exeDefId, SIMCONNECT_CLIENT_DATA_SET_FLAG.DEFAULT, 0,
             new StrMsg { Msg = expression }));
+    }
+
+    // Bytes the marshaller needs for the text, terminator included.
+    private static int StrMsgBytes(string text)
+    {
+        var memory = Marshal.StringToHGlobalAnsi(text);
+        try
+        {
+            var length = 0;
+            while (Marshal.ReadByte(memory, length) != 0) length++;
+            return length + 1;
+        }
+        finally { Marshal.FreeHGlobal(memory); }
     }
 
     public void Set(string name, string? sUnits, object[] values)
