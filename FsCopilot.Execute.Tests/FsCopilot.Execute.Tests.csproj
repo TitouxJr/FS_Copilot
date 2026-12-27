@@ -16,6 +16,8 @@
     <PackageReference Include="Serilog" Version="4.3.0" />
     <PackageReference Include="System.Reactive" Version="6.1.0" />
     <Using Include="System.Collections.Concurrent" />
+    <Using Include="System.Diagnostics" />
+    <Using Include="System.Reactive" />
     <Using Include="System.Reactive.Concurrency" />
     <Using Include="System.Reactive.Disposables" />
     <Using Include="System.Reactive.Linq" />
